@@ -2692,7 +2692,7 @@ body[data-screen="result"] .act { min-height: 0; }
       <footer class="act is-home">
         ${resume ? `<button class="big is-white" data-act="resume">続きから遊ぶ</button>` : ''}
         <button class="big is-red" data-act="start">ゲームスタート</button>
-        <div class="home-links"><button class="link" data-act="room">📱 みんなのスマホでも参加する</button><button class="link" data-act="share">↗ このアプリを教える</button></div>
+        <div class="home-links"><button class="link" data-act="room">📱 みんなのスマホでも参加する</button>${SHOW_TELL ? '<button class="link" data-act="share">↗ このアプリを教える</button>' : ''}</div>
       </footer>`;
   }
 
@@ -2853,6 +2853,7 @@ body[data-screen="result"] .act { min-height: 0; }
   // 幹事のスマホが「親」。親がゲームを進めて、そのたびに状態を全員に配る。
   // 参加したスマホは、届いた状態を映す（駒やサイコロの動きは差分から再生）。ボタンを押すと、その操作を親に送る。
   const SITE = 'https://hideomigotobiz-svg.github.io/sugoroku-quiz/';
+  const SHOW_TELL = false; // スタート画面の「このアプリを教える」（独自ドメインに移ったら true に）
   const PEER_JS = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';
   const QR_JS = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js';
   const PEER_HOST = QS.get('peerhost'); // 動作確認用（自前の仲介サーバー）
