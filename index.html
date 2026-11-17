@@ -2599,7 +2599,7 @@ body[data-screen="result"] .act { min-height: 0; }
         <p class="b-txt">${esc(g.batsu.text)}</p>
         ${GUEST_ROOM ? '' : '<button class="link" data-act="rebatsu">別の罰ゲームにする</button>'}
       </section>` : ''}
-      <button class="share-btn" data-act="share" data-kind="result"><i>↗</i>結果をシェアする</button>
+      ${SHOW_TELL ? '<button class="share-btn" data-act="share" data-kind="result"><i>↗</i>結果をシェアする</button>' : ''}
       <ol class="rank">${rk.map((p, n) => `<li style="--pc:${p.color};--at:${Math.min(1, p.pos / len)};--i:${n}">
         <span class="rk">${n + 1}<small>位</small></span>${miniPawn(p.color, p.name.slice(0, 1))}
         <span class="nm">${esc(p.name)}${p.members && p.members.length ? `<small>${esc(p.members.join('・'))}</small>` : ''}</span><span class="ps">${g.winner === p.i ? 'ゴール' : `${p.pos}マス`}</span>
@@ -2853,7 +2853,7 @@ body[data-screen="result"] .act { min-height: 0; }
   // 幹事のスマホが「親」。親がゲームを進めて、そのたびに状態を全員に配る。
   // 参加したスマホは、届いた状態を映す（駒やサイコロの動きは差分から再生）。ボタンを押すと、その操作を親に送る。
   const SITE = 'https://hideomigotobiz-svg.github.io/sugoroku-quiz/';
-  const SHOW_TELL = false; // スタート画面の「このアプリを教える」（独自ドメインに移ったら true に）
+  const SHOW_TELL = false; // 「このアプリを教える」「結果をシェアする」の表示（独自ドメインに移ったら true に）
   const PEER_JS = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';
   const QR_JS = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js';
   const PEER_HOST = QS.get('peerhost'); // 動作確認用（自前の仲介サーバー）
