@@ -1860,6 +1860,7 @@ body[data-screen="result"] .act { min-height: 0; }
     else if (c.t === 'all') g.msg = '全員クイズ！ 早い者勝ち。正解した人は2マス進む';
     else if (c.t === 'coop') g.msg = '協力クイズ！ チームで力を合わせて答えよう。成功すれば2マス進む';
     else if (c.t === 'event' && c.e === 'back3') g.msg = '落とし穴！ クイズに正解すれば、落ちずにそのまま残れる。不正解なら3マス戻る';
+    else if (c.t === 'event' && c.e === 'skip') g.msg = '休憩所！ クイズに正解すれば、休まずに次も進める。不正解なら次の番は1回休み';
     else if (c.t === 'event') g.msg = EVENTS[c.e].text;
     else if (c.t === 'drink') g.msg = DRINKS[c.d].text;
     else g.msg = '';
@@ -1902,6 +1903,7 @@ body[data-screen="result"] .act { min-height: 0; }
     if (c.t === 'coop') return askCoop();
     if (c.t === 'goal') return askQuestion({ kind: 'goal' });
     if (c.t === 'event' && c.e === 'back3') return askQuestion({ kind: 'pit' });
+    if (c.t === 'event' && c.e === 'skip') return askQuestion({ kind: 'rest' });
     if (c.t === 'event') return applyEvent(c.e);
     if (c.t === 'drink') return; // 飲んだ／パスのボタンで処理
     finishTurn('');
@@ -2194,6 +2196,11 @@ body[data-screen="result"] .act { min-height: 0; }
       res = ok ? 'ok' : 'ng';
       if (ok) { mv('', 0); await bounce(g.turn, 22, 380); msg = '回避！ 落とし穴を飛び越えた'; }
       else { mv('落とし穴に落ちた… 3マス戻る', 3); await sleep(RM ? 0 : 250); await walk(g.turn, -3); msg = '落とし穴に落ちた… 3マス戻る'; }
+    } else if (kind === 'rest') {
+      res = ok ? 'ok' : 'ng';
+      mv('', 0);
+      if (ok) { await bounce(g.turn, 18, 360); msg = '回避！ 休まずに次も進める'; }
+      else { cur().skip = true; msg = '残念… 次の番は1回休み'; }
     } else if (kind === 'coop') {
       res = ok ? 'ok' : 'ng';
       if (ok) { mv('協力成功！ 2マス進む', 2); await sleep(RM ? 0 : 250); await walk(g.turn, 2, { count: true }); msg = '協力成功！ 2マス進んだ'; }
@@ -2343,8 +2350,9 @@ body[data-screen="result"] .act { min-height: 0; }
       goal: `正解で ゴール！ ・ 不正解は ${missShort(missTarget())}`,
       genre: `正解で ここに残る ・ 不正解は ${missShort(missTarget())}`,
       pit: '正解で 落ちずにそのまま ・ 不正解は 3マス戻る',
+      rest: '正解で 休まずに進める ・ 不正解は 次の番 1回休み',
     }[kind];
-    const title = { all: '全員クイズ', challenge: 'チャレンジ', stop: c.name || 'ストップ', goal: '最終問題', pit: '落とし穴', genre: '' }[kind];
+    const title = { all: '全員クイズ', challenge: 'チャレンジ', stop: c.name || 'ストップ', goal: '最終問題', pit: '落とし穴', rest: '休憩所', genre: '' }[kind];
     const gname = (GENRES[q.genre] || [''])[0], gcol = (GENRES[q.genre] || [])[2] || INK;
     const image = q.image_svg ? `<div class="q-img">${q.image_svg}</div>` : q.image_emoji ? `<div class="q-img is-emoji">${esc(q.image_emoji)}</div>` : '';
     let body = '';
@@ -2464,6 +2472,7 @@ body[data-screen="result"] .act { min-height: 0; }
         const btn = c.t === 'drink'
           ? `<div class="judge">${big('drink', 'パス', 'is-white', 'data-v="0"')}${big('drink', '飲んだ！', 'is-amber', 'data-v="1"')}</div>`
           : c.t === 'event' && c.e === 'back3' ? big('resolve', 'クイズで落とし穴を回避', 'is-red')
+          : c.t === 'event' && c.e === 'skip' ? big('resolve', 'クイズで休憩を回避', 'is-red')
           : c.t === 'event' ? big('resolve', 'OK')
           : c.t === 'all' ? big('resolve', '全員クイズを出す', 'is-yellow')
           : c.t === 'coop' ? big('resolve', '協力クイズを出す', 'is-yellow')
