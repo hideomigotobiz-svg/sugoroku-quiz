@@ -2923,12 +2923,13 @@ body[data-screen="result"] .act { min-height: 0; }
   const passHash = t => sha256hex('sgq:' + passNorm(t));
   function unlocked() {
     if (!SALES.paywall || GUEST_ROOM) return true;
-    try { return (SALES.pass_sha256 || []).includes(localStorage.getItem(UNLOCK_KEY)); } catch (e) { return false; }
+    // 一度通ったスマホは、合言葉を変えたあとも使えるまま（流出した合言葉を消しても、正規の購入者は締め出さない）
+    try { const v = localStorage.getItem(UNLOCK_KEY); return v === 'ok' || (SALES.pass_sha256 || []).includes(v); } catch (e) { return false; }
   }
   function tryUnlock() {
     const el = document.getElementById('pass-in'), h = passHash(el ? el.value : '');
     if (el && el.value.trim() && (SALES.pass_sha256 || []).includes(h)) {
-      try { localStorage.setItem(UNLOCK_KEY, h); } catch (e) { /* 保存できない環境では毎回入力 */ }
+      try { localStorage.setItem(UNLOCK_KEY, 'ok'); } catch (e) { /* 保存できない環境では毎回入力 */ }
       Sound.unlock(); Sfx.unlock(); sound('correct');
       render();
       return;
