@@ -2054,9 +2054,32 @@ body[data-screen="result"] .act { min-height: 0; }
   function bzShown(bz) { return bz.state === 'reveal' ? clamp(Math.floor((hostNow() - bz.t0) / bz.ms), 0, bz.len) : bz.shown; }
   const netMode = () => !!GUEST_ROOM || NET.conns.length > 0;
   // 親: 早押しを受け付ける。少しだけ待って、押した時刻が一番早い人にする（通信の遅れで不利にならないように）
+  // みんなのスマホで参加しているとき: 回答中の人のスマホでは「答えを見る」「判定」を押せない。4択は回答中の人のスマホだけ
+  // （回答中の人がスマホを持っていない＝だれのスマホにも選ばれていないときは、誰でも押せる）
+  function answeringIndex(g) {
+    if (!g.q) return null;
+    if (g.q.bz) return g.q.bz.state === 'buzzed' ? g.q.bz.who : null;
+    if (g.q.all) return null;
+    return g.turn;
+  }
+  function claimedSet() {
+    if (GUEST_ROOM) return state.claimed || [];
+    return [...new Set([V.me, ...NET.conns.map(c => c.me)].filter(x => x >= 0))];
+  }
+  function allowedAct(act, who) {
+    if (!netMode()) return true;
+    const g = G();
+    if (!g || !g.q || (g.phase !== 'question' && g.phase !== 'reveal')) return true;
+    const ans = answeringIndex(g);
+    if (ans === null || ans === undefined || !claimedSet().includes(ans)) return true;
+    if (act === 'choose' || act === 'bzChoose') return who === ans;
+    if (act === 'show' || act === 'judge' || act === 'coopJudge' || act === 'bzJudge') return who !== ans;
+    return true;
+  }
+  const mayI = act => allowedAct(act, V.me);
   function hostBuzz(who, at) {
     const g = G(), bz = g && g.phase === 'question' && g.q && g.q.bz;
-    if (!bz || bz.state !== 'reveal' || !(who >= 0 && who < g.players.length) || bz.out.includes(who)) return;
+    if (!bz || bz.state !== 'reveal' || !(who >= 0 && who < g.players.length) || bz.out.includes(who) || (bz.only && !bz.only.includes(who))) return;
     if (!NET.bzCand || NET.bzCand.q !== g.q.id) NET.bzCand = { q: g.q.id, list: [], timer: 0 };
     NET.bzCand.list.push({ who, at: Math.min(at, Date.now()) });
     if (NET.bzCand.timer) return;
@@ -2071,7 +2094,7 @@ body[data-screen="result"] .act { min-height: 0; }
   }
   function bzSet(who) {
     const g = G(), b = g.q.bz;
-    b.who = who; b.tier = bzTier(b.shown, b.len); b.state = 'buzzed';
+    b.who = who; b.tier = b.only ? { plus: 2, minus: 0 } : bzTier(b.shown, b.len); b.state = 'buzzed';
     V.peek = false;
     sfx('buzzer'); buzz(40);
     telop(`<small>PINPON</small><b>${esc(g.players[who].name)}</b>`, 'is-turn', 1100);
@@ -2093,13 +2116,14 @@ body[data-screen="result"] .act { min-height: 0; }
     const who = b.who;
     if (ok) {
       b.moves[who] = (b.moves[who] || 0) + b.tier.plus;
+      if (b.only) b.only.forEach(i => { if (i !== who) b.moves[i] = (b.moves[i] || 0) - 2; });
       bzFinish(true);
       return;
     }
     if (b.tier.minus) b.moves[who] = (b.moves[who] || 0) + b.tier.minus;
     b.out.push(who);
     sound('wrong'); buzz([60, 40, 60]);
-    if (b.out.length >= g.players.length) { bzFinish(false); return; }
+    if (b.out.length >= (b.only ? b.only.length : g.players.length)) { bzFinish(false); return; }
     b.state = 'reveal'; b.who = null; b.t0 = Date.now() - b.shown * b.ms;
     toast(`${g.players[who].name} はお手つき`);
     commit();
@@ -2130,7 +2154,7 @@ body[data-screen="result"] .act { min-height: 0; }
       const a = document.getElementById('bz-shown'), r = document.getElementById('bz-rest'), t = document.getElementById('bz-tier');
       if (a) a.textContent = chars.slice(0, n).join('');
       if (r) r.textContent = chars.slice(n).join('');
-      if (t) t.innerHTML = tierHTML(bzTier(n, chars.length));
+      if (t && !b2.only) t.innerHTML = tierHTML(bzTier(n, chars.length));
       if (n > 0 && n < chars.length && n % 3 === 0) sfx('tap');
       if (full) render();
     }, 40);
@@ -2148,7 +2172,13 @@ body[data-screen="result"] .act { min-height: 0; }
     const i = g.players.findIndex(p => p.name === V.myName || (p.members || []).includes(V.myName));
     if (i >= 0) { V.meGame = g.board.seed; setMe(i); }
   }
-  function setMe(i) { V.me = i; if (state.game) V.meGame = state.game.board.seed; try { sessionStorage.setItem(ME_KEY(), String(i)); } catch (e) { /* 使えない環境 */ } render(); }
+  function setMe(i) {
+    V.me = i; if (state.game) V.meGame = state.game.board.seed;
+    try { sessionStorage.setItem(ME_KEY(), String(i)); } catch (e) { /* 使えない環境 */ }
+    if (GUEST_ROOM) tellMe(); else netBroadcast();
+    render();
+  }
+  function tellMe() { try { if (NET.conn && NET.conn.open && V.me !== undefined) NET.conn.send({ t: 'me', i: V.me }); } catch (e) { /* 送れなかった */ } }
   function renderMePick() {
     let el = document.getElementById('mepick');
     const g = state.game;
@@ -2197,7 +2227,7 @@ body[data-screen="result"] .act { min-height: 0; }
     g.q = null; g.phase = 'moving';
     let msg = '', res = null;
     const mv = (label, total) => { V.move = { label, total }; render(); };
-    if (kind === 'all' && bzMoves) {
+    if ((kind === 'all' || kind === 'battle') && bzMoves) {
       const list = Object.entries(bzMoves).map(([i, d]) => [Number(i), d]).filter(([, d]) => d).sort((a, b) => b[1] - a[1]);
       mv(list.length ? '早押しの結果' : '', 0);
       for (const [i, d] of list) { camTo(g.players[i].pos); await sleep(RM ? 0 : 350); await walk(i, d, { ignoreStop: true, count: d > 0 }); }
@@ -2289,10 +2319,35 @@ body[data-screen="result"] .act { min-height: 0; }
     finishTurn(msg, done ? 'ok' : 'event');
   }
 
+  // 手番の終わりに、ほかの人と同じマスにいたらバトル（スタートとゴールは除く。1回の手番で1回まで）
+  function battleFoes() {
+    const g = G(), pos = cur().pos;
+    if (pos <= 0 || pos >= g.board.len) return [];
+    return g.players.map((p, i) => i).filter(i => i !== g.turn && g.players[i].pos === pos);
+  }
+  function startBattle(foes) {
+    const g = G();
+    g.battled = true;
+    const gs = g.board.genres, q = pickQuestion(gs[rnd(gs.length)], false);
+    if (!q) return false;
+    g.usedQ.push(q.id); g.asked++;
+    state.seen = (state.seen || []).filter(id => id !== q.id).concat(q.id).slice(-400);
+    const only = [g.turn, ...foes];
+    g.q = { id: q.id, mode: modeOf(q), hard: false, all: true, kind: 'battle',
+      bz: { t0: Date.now() + 2600 / SPEED, ms: Math.round(130 / SPEED), len: Array.from(q.question).length, state: 'reveal', shown: 0, who: null, out: [], moves: {}, tier: null, only } };
+    g.picked = null; g.ok = null; g.allOk = [];
+    g.phase = 'question';
+    telop(`<small>BATTLE</small><b>${only.map(i => esc(g.players[i].name)).join(' vs ')}</b>`, 'is-stop', 2200);
+    sfx('gate'); buzz([30, 40, 30]);
+    sound('question');
+    commit();
+    return true;
+  }
   function finishTurn(msg, res = null) {
     const g = G();
     // 効果やボーナスでゴールマスに着いたときも、最終問題を出す
     if (atGoal()) { goalLanded(); return; }
+    if (!g.battled && g.winner === null) { const foes = battleFoes(); if (foes.length && startBattle(foes)) return; }
     g.phase = 'moved';
     g.after = g.winner !== null ? 'end' : 'next';
     g.msg = g.winner !== null ? `${g.players[g.winner].name} がゴール！` : msg;
@@ -2319,7 +2374,7 @@ body[data-screen="result"] .act { min-height: 0; }
       if (g.players[t].skip) { g.players[t].skip = false; skipped.push(g.players[t].name); continue; }
       break;
     }
-    g.turn = t; g.phase = 'turn'; g.dice = null; g.after = null; g.res = null;
+    g.turn = t; g.phase = 'turn'; g.dice = null; g.after = null; g.res = null; g.battled = false;
     g.msg = skipped.length ? `${skipped.join('・')} は1回休み` : '';
     commit();
     layoutPieces(true);
@@ -2392,16 +2447,17 @@ body[data-screen="result"] .act { min-height: 0; }
       const head = bz.state === 'buzzed' && who
         ? `<div class="bz-who" style="--pc:${who.color}">${miniPawn(who.color, who.name.slice(0, 1))}<b>${esc(who.name)}</b><span>正解 +${bz.tier.plus} ／ お手つき ${bz.tier.minus || '±0'}</span></div>`
         : bz.state === 'pick' ? `<div class="bz-who is-pick"><b>ストップ！</b><span>答える人を選んでね</span></div>`
+        : bz.only ? `<div class="bz-tier" id="bz-tier">勝ったら <b>+2</b><i>／</i>負けたら <b class="m">-2</b><i>／</i>お手つきは脱落</div>`
         : `<div class="bz-tier" id="bz-tier">${tierHTML(bzTier(n, chars.length))}</div>`;
       const choices = g.q.mode === 'choice4' && bz.state === 'buzzed'
-        ? `<div class="choices">${q.choices.map((ch, i) => `<button class="choice" data-act="bzChoose" data-i="${i}"><b>${'ABCD'[i]}</b><span>${esc(ch)}</span></button>`).join('')}</div>` : '';
+        ? `<div class="choices">${q.choices.map((ch, i) => `<button class="choice" data-act="bzChoose" data-i="${i}" ${mayI('bzChoose') ? '' : 'disabled'}><b>${'ABCD'[i]}</b><span>${esc(ch)}</span></button>`).join('')}</div>` : '';
       return `<div class="sheet-back"></div><section class="qcard is-all is-bz">
       <div class="q-head">
         <span class="q-no"><small>Q</small>${g.asked}</span>
-        <div class="q-who"><b>早押しクイズ</b></div>
+        <div class="q-who"><b>${bz.only ? `バトル！ ${bz.only.map(i => esc(g.players[i].name)).join(' vs ')}` : '早押しクイズ'}</b></div>
         <span class="q-genre" style="--gc:${gcol}">${esc(gname)}</span>
       </div>
-      <p class="q-stake">早く押すほど 正解で大きく進む ・ お手つきは戻る</p>
+      <p class="q-stake">${bz.only ? '同じマスの人どうしで早押し勝負' : '早く押すほど 正解で大きく進む ・ お手つきは戻る'}</p>
       <div class="q-body">
         ${head}
         ${image}
@@ -2415,7 +2471,7 @@ body[data-screen="result"] .act { min-height: 0; }
     if (g.q.mode === 'choice4') {
       body = `<div class="choices">${q.choices.map((ch, i) => {
         const cls = reveal ? (ch === q.answer ? ' is-answer' : i === g.picked ? ' is-wrong' : ' is-dim') : '';
-        return `<button class="choice${cls}" data-act="choose" data-i="${i}" ${reveal ? 'disabled' : ''}><b>${'ABCD'[i]}</b><span>${esc(ch)}</span>${reveal && ch === q.answer ? '<i class="mk">○</i>' : reveal && i === g.picked ? '<i class="mk">×</i>' : ''}</button>`;
+        return `<button class="choice${cls}" data-act="choose" data-i="${i}" ${reveal || !mayI('choose') ? 'disabled' : ''}><b>${'ABCD'[i]}</b><span>${esc(ch)}</span>${reveal && ch === q.answer ? '<i class="mk">○</i>' : reveal && i === g.picked ? '<i class="mk">×</i>' : ''}</button>`;
       }).join('')}</div>`;
     } else if (g.q.mode === 'five' && q.five) {
       body = `<div class="five">${Array.from(q.five).map((ch, i) => `<span style="--i:${i}">${reveal ? esc(ch) : ''}</span>`).join('')}</div>`;
@@ -2449,19 +2505,21 @@ body[data-screen="result"] .act { min-height: 0; }
     const b = g.q.bz, q = QMAP.get(g.q.id), full = bzShown(b) >= b.len;
     const give = full ? `<button class="link" data-act="bzGiveup">だれも分からない → 答えを見る</button>` : '';
     if (b.state === 'reveal') {
-      if (!netMode()) return `${big('bzStop', '<i>✋</i>ストップ！（手が挙がったら）', 'is-red bz-btn')}${give}`;
+      if (!netMode()) return `<p class="hint">分かった人は手を挙げて！ 挙がったらストップ</p>${big('bzStop', '<i>✋</i>ストップ！', 'is-red bz-btn')}${give}`;
       if (V.me === undefined || V.me < 0 || V.me >= g.players.length) return `<p class="hint">問題文が出てきます。分かったら手元のスマホで早押し！</p>${V.me === -1 ? '' : big('meReset', 'このスマホで遊ぶ人を選ぶ', 'is-white')}${give}`;
+      if (b.only && !b.only.includes(V.me)) return `<p class="hint">観戦中：${b.only.map(i => esc(g.players[i].name)).join(' vs ')}</p>${give}`;
       if (b.out.includes(V.me)) return `<p class="hint">お手つき中。ほかの人の答えを待ってね</p>${give}`;
       const sent = V.bzSent === `${g.q.id}:${b.out.length}`;
       return `<button class="big is-red bz-btn${sent ? ' is-sent' : ''}" data-act="buzz" ${sent ? 'disabled' : ''}><i>●</i>${sent ? '押しました…' : '早押し！'}</button>${give}`;
     }
     if (b.state === 'pick') {
       return `<p class="hint">手を挙げたのはだれ？</p>
-        <div class="pick">${g.players.map((pl, i) => b.out.includes(i) ? '' : `<button class="pchip" style="--pc:${pl.color}" data-act="bzWho" data-i="${i}">${miniPawn(pl.color)}${esc(pl.name)}</button>`).join('')}</div>
+        <div class="pick">${g.players.map((pl, i) => b.out.includes(i) || (b.only && !b.only.includes(i)) ? '' : `<button class="pchip" style="--pc:${pl.color}" data-act="bzWho" data-i="${i}">${miniPawn(pl.color)}${esc(pl.name)}</button>`).join('')}</div>
         <button class="link" data-act="bzResume">まちがえて止めた → 続ける</button>`;
     }
     const who = g.players[b.who];
-    if (g.q.mode === 'choice4') return `<p class="hint"><b>${esc(who.name)}</b> が答えをタップ</p>`;
+    if (g.q.mode === 'choice4') return `<p class="hint"><b>${esc(who.name)}</b> ${mayI('bzChoose') && netMode() ? '（あなた）' : ''}が答えをタップ</p>`;
+    if (!mayI('bzJudge')) return `<p class="hint">声に出して答えて！ 判定はほかの人が押します</p>`;
     const peek = V.peek ? `<div class="bz-peek">答え：<b>${esc(q.answer)}</b></div>` : '';
     return `<p class="hint"><b>${esc(who.name)}</b> が声に出して答えて！</p>${peek}
       <div class="judge">${big('bzJudge', '<i>×</i>お手つき', 'is-white', 'data-v="0"')}${big('bzJudge', '<i>○</i>正解！', 'is-red', 'data-v="1"')}</div>
@@ -2515,10 +2573,12 @@ body[data-screen="result"] .act { min-height: 0; }
       case 'question':
         if (g.q.kind === 'coop') {
           if (!V.coop && !g.q.runAt) return `<p class="hint">準備ができたらスタート</p>${big('coopStart', `スタート（${g.q.sec}秒）`, 'is-red')}`;
+          if (!mayI('coopJudge')) return `<p class="hint">がんばって！ 判定はほかの人が押します</p>`;
           return `<p class="hint">${COOPMAP.get(g.q.coop).need}個 言えた？</p><div class="judge">${big('coopJudge', '<i>×</i>ギブアップ', 'is-white', 'data-v="0"')}${big('coopJudge', '<i>○</i>言えた！', 'is-red', 'data-v="1"')}</div>`;
         }
         if (g.q.bz) return bzActHTML(g, big);
-        if (g.q.mode === 'choice4') return `<p class="hint">${g.q.all ? 'わかった人が答えをタップ' : `${esc(answerer(p) || p.name)} が答えをタップ`}</p>`;
+        if (g.q.mode === 'choice4') return `<p class="hint">${g.q.all ? 'わかった人が答えをタップ' : mayI('choose') ? `${esc(answerer(p) || p.name)} が答えをタップ` : `<b>${esc(p.name)}</b> のスマホで答えを選んでいます`}</p>`;
+        if (!mayI('show')) return `<p class="hint">声に出して答えたら、ほかの人に「答えを見る」を押してもらおう</p>`;
         return `<p class="hint">${g.q.all ? 'わかった人は手を挙げて答えて！' : '声に出して答えてから'}</p>${big('show', '答えを見る')}`;
       case 'reveal':
         if (g.q.bz) {
@@ -2531,6 +2591,7 @@ body[data-screen="result"] .act { min-height: 0; }
             ${big('afterReveal', g.allOk.length ? `決定（${g.allOk.length}${g.team ? 'チーム' : '人'}が正解）` : '正解者なしで進む')}`;
         }
         if (g.ok !== null) return big('afterReveal', g.ok ? 'やった！ 次へ' : '次へ');
+        if (!mayI(g.q.kind === 'coop' ? 'coopJudge' : 'judge')) return `<p class="hint">判定はほかの人が押します</p>`;
         if (g.q.kind === 'coop') return `<p class="hint">時間内に言えた？ みんなで判定</p><div class="judge">${big('coopJudge', '<i>×</i>言えなかった', 'is-white', 'data-v="0"')}${big('coopJudge', '<i>○</i>言えた！', 'is-red', 'data-v="1"')}</div>`;
         return `<p class="hint">みんなで判定</p><div class="judge">${big('judge', '<i>×</i>まちがえた', 'is-white', 'data-v="0"')}${big('judge', '<i>○</i>正解した！', 'is-red', 'data-v="1"')}</div>`;
       case 'moved': {
@@ -2729,6 +2790,7 @@ body[data-screen="result"] .act { min-height: 0; }
               <li>4択はタップ、それ以外は声に出して答えてから「答えを見る」でみんなで判定</li>
               <li>ストップマス（関所・峠）は通り過ぎられず必ず止まる。正解すると2マス進める</li>
               <li>ゴールマスでは最終問題。正解すればゴール、不正解なら振る前の場所に戻る</li>
+              <li>ほかの人と同じマスに止まったらバトル！ 早押しで勝てば +2、負けたら -2</li>
               <li>チャレンジは難しい問題で、正解すると3マス進む。全員クイズは早い者勝ち</li>
             </ol>
           </details>
@@ -2875,6 +2937,7 @@ body[data-screen="result"] .act { min-height: 0; }
     if (!b || b.disabled) return;
     const fn = actions[b.dataset.act];
     if (b.classList.contains('big') || b.classList.contains('seg-b')) sfx('tap');
+    if (!allowedAct(b.dataset.act, V.me)) { toast('回答中の人のスマホでは押せません'); return; }
     if (GUEST_ROOM && !GUEST_LOCAL.has(b.dataset.act)) { netSend(b.dataset.act, { ...b.dataset }); return; }
     if (fn) fn(b.dataset, b);
   });
@@ -3103,7 +3166,7 @@ body[data-screen="result"] .act { min-height: 0; }
       peer.on('connection', c => {
         c.on('open', () => { NET.conns.push(c); sendState(c); renderRoom(); render(); toast('スマホが1台つながりました'); });
         c.on('data', d => onGuestMsg(d, c));
-        const gone = () => { if (!NET.conns.includes(c)) return; NET.conns = NET.conns.filter(x => x !== c); renderRoom(); render(); };
+        const gone = () => { if (!NET.conns.includes(c)) return; NET.conns = NET.conns.filter(x => x !== c); renderRoom(); render(); netBroadcast(); };
         c.on('close', gone); c.on('error', gone);
       });
       peer.on('disconnected', () => { if (!peer.destroyed) { try { peer.reconnect(); } catch (e) { /* つなぎ直せない */ } } });
@@ -3119,7 +3182,7 @@ body[data-screen="result"] .act { min-height: 0; }
   function snapshot4net() {
     const g = state.game ? { ...state.game, hist: [] } : null;
     const st = state.setup;
-    return { screen: state.screen, game: g, setup: { players: st.players, members: st.members, team: st.team, realDice: st.realDice, len: st.len } };
+    return { screen: state.screen, game: g, claimed: claimedSet(), setup: { players: st.players, members: st.members, team: st.team, realDice: st.realDice, len: st.len } };
   }
   function sendState(c) { try { c.send({ t: 's', s: snapshot4net() }); } catch (e) { /* 送れなかった */ } }
   function netBroadcast() {
@@ -3156,7 +3219,9 @@ body[data-screen="result"] .act { min-height: 0; }
     if (d && d.t === 'p') { try { c.send({ t: 'P', c: d.c, h: Date.now() }); } catch (e) { /* 送れなかった */ } return; }
     if (d && d.t === 'b') { if (state.screen === 'game') hostBuzz(Number(d.who), Number(d.at) || Date.now()); return; }
     if (d && d.t === 'j') { hostJoin(d); return; }
+    if (d && d.t === 'me') { c.me = Number(d.i); netBroadcast(); return; }
     if (!d || d.t !== 'a' || !GUEST_OK.has(d.act) || !state.game || state.screen !== 'game') return;
+    if (!allowedAct(d.act, Number(d.me))) return; // 回答中の人のスマホからの判定などは受け付けない
     try { actions[d.act](d.d || {}); } catch (e) { /* 無効な操作 */ }
   }
   // 招待パネル（QR コードと URL）
@@ -3200,7 +3265,7 @@ body[data-screen="result"] .act { min-height: 0; }
   // --- 参加（子） ---
   function netSend(act, d) {
     if (!NET.conn || !NET.conn.open) { toast('幹事のスマホとつながっていません'); return; }
-    try { NET.conn.send({ t: 'a', act, d }); } catch (e) { toast('送れませんでした'); }
+    try { NET.conn.send({ t: 'a', act, d, me: V.me === undefined ? -1 : V.me }); } catch (e) { toast('送れませんでした'); }
   }
   async function joinRoom() {
     NET.status = 'connecting'; render();
@@ -3211,7 +3276,7 @@ body[data-screen="result"] .act { min-height: 0; }
       NET.conn = c;
       let opened = false;
       const to = setTimeout(() => { if (!opened && NET.conn === c) { NET.status = 'fail'; render(); } }, 15000);
-      c.on('open', () => { opened = true; clearTimeout(to); NET.status = 'ok'; render(); syncClock(c); });
+      c.on('open', () => { opened = true; clearTimeout(to); NET.status = 'ok'; render(); syncClock(c); tellMe(); });
       c.on('data', d => {
         if (d && d.t === 's') { NET.pending = d.s; applyRemote(); }
         else if (d && d.t === 'P') onPong(d);
@@ -3313,7 +3378,7 @@ body[data-screen="result"] .act { min-height: 0; }
           busy = false;
         }
         const G2 = S.game;
-        state = { ...state, screen: S.screen, game: G2, setup: { ...state.setup, ...S.setup } };
+        state = { ...state, screen: S.screen, game: G2, claimed: S.claimed || [], setup: { ...state.setup, ...S.setup } };
         if (!live) V.built = null;
         NET.got = true;
         menuOpen = menuOpen && S.screen === 'game';
@@ -3332,6 +3397,7 @@ body[data-screen="result"] .act { min-height: 0; }
     if (prevScreen !== 'result' && S.screen === 'result') { sound('drum'); setTimeout(() => { sound('fanfare'); confetti(60); }, RM ? 0 : 1500); return; }
     if (!g) return;
     const b = g.q && g.q.bz;
+    if (b && b.only && prev.q !== g.q.id) { telop(`<small>BATTLE</small><b>${b.only.map(i => esc(g.players[i].name)).join(' vs ')}</b>`, 'is-stop', 2200); sfx('gate'); }
     if (b && prev.q === g.q.id && prev.bz) {
       if (b.state === 'buzzed' && prev.bz.state !== 'buzzed') { sfx('buzzer'); buzz(40); telop(`<small>PINPON</small><b>${esc(g.players[b.who].name)}</b>`, 'is-turn', 1100); V.peek = false; }
       if (b.out.length > prev.bz.out) { sound('wrong'); buzz([60, 40, 60]); }
