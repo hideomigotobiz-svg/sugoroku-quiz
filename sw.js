@@ -1,4 +1,4 @@
-const CACHE = 'sugoroku-659c65fe49';
+const CACHE = 'sugoroku-89f06e7e5b';
 const FILES = ['./', './index.html', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => {

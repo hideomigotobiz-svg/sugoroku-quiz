@@ -2054,7 +2054,7 @@ body[data-screen="result"] .act { min-height: 0; }
   function bzShown(bz) { return bz.state === 'reveal' ? clamp(Math.floor((hostNow() - bz.t0) / bz.ms), 0, bz.len) : bz.shown; }
   const netMode = () => !!GUEST_ROOM || NET.conns.length > 0;
   // 親: 早押しを受け付ける。少しだけ待って、押した時刻が一番早い人にする（通信の遅れで不利にならないように）
-  // みんなのスマホで参加しているとき: 回答中の人のスマホでは「答えを見る」「判定」を押せない。4択は回答中の人のスマホだけ
+  // みんなのスマホで参加しているとき: 問題の操作（選ぶ・答えを見る・判定・次へ）は、回答中の人のスマホだけ。ほかの人は手出しできない
   // （回答中の人がスマホを持っていない＝だれのスマホにも選ばれていないときは、誰でも押せる）
   function answeringIndex(g) {
     if (!g.q) return null;
@@ -2072,8 +2072,7 @@ body[data-screen="result"] .act { min-height: 0; }
     if (!g || !g.q || (g.phase !== 'question' && g.phase !== 'reveal')) return true;
     const ans = answeringIndex(g);
     if (ans === null || ans === undefined || !claimedSet().includes(ans)) return true;
-    if (act === 'choose' || act === 'bzChoose') return who === ans;
-    if (act === 'show' || act === 'judge' || act === 'coopJudge' || act === 'bzJudge') return who !== ans;
+    if (['choose', 'show', 'judge', 'coopStart', 'coopJudge', 'bzChoose', 'bzJudge', 'afterReveal'].includes(act)) return who === ans;
     return true;
   }
   const mayI = act => allowedAct(act, V.me);
@@ -2519,11 +2518,11 @@ body[data-screen="result"] .act { min-height: 0; }
     }
     const who = g.players[b.who];
     if (g.q.mode === 'choice4') return `<p class="hint"><b>${esc(who.name)}</b> ${mayI('bzChoose') && netMode() ? '（あなた）' : ''}が答えをタップ</p>`;
-    if (!mayI('bzJudge')) return `<p class="hint">声に出して答えて！ 判定はほかの人が押します</p>`;
+    if (!mayI('bzJudge')) return `<p class="hint"><b>${esc(who.name)}</b> が回答中…</p>`;
     const peek = V.peek ? `<div class="bz-peek">答え：<b>${esc(q.answer)}</b></div>` : '';
     return `<p class="hint"><b>${esc(who.name)}</b> が声に出して答えて！</p>${peek}
       <div class="judge">${big('bzJudge', '<i>×</i>お手つき', 'is-white', 'data-v="0"')}${big('bzJudge', '<i>○</i>正解！', 'is-red', 'data-v="1"')}</div>
-      <button class="link" data-act="peek">${V.peek ? '答えをかくす' : '答えをこっそり見る（判定する人だけ）'}</button>`;
+      <button class="link" data-act="peek">${V.peek ? '答えをかくす' : netMode() ? '答えを確認する' : '答えをこっそり見る（判定する人だけ）'}</button>`;
   }
   function actionHTML() {
     const g = G(), p = cur(), c = cellAt(p.pos);
@@ -2572,13 +2571,13 @@ body[data-screen="result"] .act { min-height: 0; }
       }
       case 'question':
         if (g.q.kind === 'coop') {
-          if (!V.coop && !g.q.runAt) return `<p class="hint">準備ができたらスタート</p>${big('coopStart', `スタート（${g.q.sec}秒）`, 'is-red')}`;
-          if (!mayI('coopJudge')) return `<p class="hint">がんばって！ 判定はほかの人が押します</p>`;
+          if (!V.coop && !g.q.runAt) return mayI('coopStart') ? `<p class="hint">準備ができたらスタート</p>${big('coopStart', `スタート（${g.q.sec}秒）`, 'is-red')}` : `<p class="hint"><b>${esc(p.name)}</b> のスタートを待っています</p>`;
+          if (!mayI('coopJudge')) return `<p class="hint"><b>${esc(p.name)}</b> が回答中…</p>`;
           return `<p class="hint">${COOPMAP.get(g.q.coop).need}個 言えた？</p><div class="judge">${big('coopJudge', '<i>×</i>ギブアップ', 'is-white', 'data-v="0"')}${big('coopJudge', '<i>○</i>言えた！', 'is-red', 'data-v="1"')}</div>`;
         }
         if (g.q.bz) return bzActHTML(g, big);
-        if (g.q.mode === 'choice4') return `<p class="hint">${g.q.all ? 'わかった人が答えをタップ' : mayI('choose') ? `${esc(answerer(p) || p.name)} が答えをタップ` : `<b>${esc(p.name)}</b> のスマホで答えを選んでいます`}</p>`;
-        if (!mayI('show')) return `<p class="hint">声に出して答えたら、ほかの人に「答えを見る」を押してもらおう</p>`;
+        if (g.q.mode === 'choice4') return `<p class="hint">${g.q.all ? 'わかった人が答えをタップ' : mayI('choose') ? `${esc(answerer(p) || p.name)} が答えをタップ` : `<b>${esc(p.name)}</b> が回答中…`}</p>`;
+        if (!mayI('show')) return `<p class="hint"><b>${esc(p.name)}</b> が回答中…</p>`;
         return `<p class="hint">${g.q.all ? 'わかった人は手を挙げて答えて！' : '声に出して答えてから'}</p>${big('show', '答えを見る')}`;
       case 'reveal':
         if (g.q.bz) {
@@ -2590,8 +2589,8 @@ body[data-screen="result"] .act { min-height: 0; }
             <div class="pick">${g.players.map((pl, i) => `<button class="pchip${g.allOk.includes(i) ? ' is-on' : ''}" style="--pc:${pl.color}" data-act="allOk" data-i="${i}">${miniPawn(pl.color)}${esc(pl.name)}</button>`).join('')}</div>
             ${big('afterReveal', g.allOk.length ? `決定（${g.allOk.length}${g.team ? 'チーム' : '人'}が正解）` : '正解者なしで進む')}`;
         }
-        if (g.ok !== null) return big('afterReveal', g.ok ? 'やった！ 次へ' : '次へ');
-        if (!mayI(g.q.kind === 'coop' ? 'coopJudge' : 'judge')) return `<p class="hint">判定はほかの人が押します</p>`;
+        if (g.ok !== null) return mayI('afterReveal') ? big('afterReveal', g.ok ? 'やった！ 次へ' : '次へ') : `<p class="hint"><b>${esc(p.name)}</b> が次へ進めます</p>`;
+        if (!mayI(g.q.kind === 'coop' ? 'coopJudge' : 'judge')) return `<p class="hint"><b>${esc(p.name)}</b> が判定中…</p>`;
         if (g.q.kind === 'coop') return `<p class="hint">時間内に言えた？ みんなで判定</p><div class="judge">${big('coopJudge', '<i>×</i>言えなかった', 'is-white', 'data-v="0"')}${big('coopJudge', '<i>○</i>言えた！', 'is-red', 'data-v="1"')}</div>`;
         return `<p class="hint">みんなで判定</p><div class="judge">${big('judge', '<i>×</i>まちがえた', 'is-white', 'data-v="0"')}${big('judge', '<i>○</i>正解した！', 'is-red', 'data-v="1"')}</div>`;
       case 'moved': {
@@ -2937,7 +2936,7 @@ body[data-screen="result"] .act { min-height: 0; }
     if (!b || b.disabled) return;
     const fn = actions[b.dataset.act];
     if (b.classList.contains('big') || b.classList.contains('seg-b')) sfx('tap');
-    if (!allowedAct(b.dataset.act, V.me)) { toast('回答中の人のスマホでは押せません'); return; }
+    if (!allowedAct(b.dataset.act, V.me)) { toast('回答中の人のスマホで操作してください'); return; }
     if (GUEST_ROOM && !GUEST_LOCAL.has(b.dataset.act)) { netSend(b.dataset.act, { ...b.dataset }); return; }
     if (fn) fn(b.dataset, b);
   });
